@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/eimarfandino/ckx/awsutils"
 )
@@ -58,7 +57,11 @@ func (p *awsProvider) Prepare(ctx context.Context, profile string) (string, erro
 		return "", fmt.Errorf("failed to get region for profile %s: %w", profile, err)
 	}
 	if region == "" {
-		return "", fmt.Errorf("no region configured for profile %s; add 'region = <aws-region>' to its section in ~/.aws/config or set AWS_REGION", profile)
+		return "", fmt.Errorf("no region configured for profile %s; add 'region = <aws-region>' (or 'sso_region') to its section in ~/.aws/config or set AWS_REGION", profile)
+	}
+
+	if _, fellBack, err := loadAWSConfig(ctx, profile); err == nil && fellBack {
+		fmt.Fprintf(outputWriter, "No region set for profile %s, using sso_region %s\n", profile, region)
 	}
 
 	if err := ensureSSO(profile); err != nil {
@@ -126,9 +129,9 @@ func ensureSSO(profile string) error {
 // isCredentialsValid checks the profile's credentials with STS and returns
 // the reason when they cannot be used.
 func isCredentialsValid(ctx context.Context, profile string) error {
-	cfg, err := config.LoadDefaultConfig(ctx, config.WithSharedConfigProfile(profile))
+	cfg, _, err := loadAWSConfig(ctx, profile)
 	if err != nil {
-		return fmt.Errorf("failed to load AWS config: %w", err)
+		return err
 	}
 
 	stsClient := sts.NewFromConfig(cfg)

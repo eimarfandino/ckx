@@ -32,10 +32,31 @@ type ClusterProvider interface {
 // AWSClusterProvider implements ClusterProvider for AWS EKS
 type AWSClusterProvider struct{}
 
-func (p *AWSClusterProvider) ListClusters(ctx context.Context, profile string) ([]string, error) {
-	cfg, err := config.LoadDefaultConfig(ctx, config.WithSharedConfigProfile(profile))
+// loadAWSConfig loads the SDK config for a profile. When the profile has no
+// region (and neither AWS_REGION nor AWS_DEFAULT_REGION is set) it falls back
+// to the profile's sso_region. usedSSORegion reports whether that happened.
+func loadAWSConfig(ctx context.Context, profile string) (cfg aws.Config, usedSSORegion bool, err error) {
+	cfg, err = config.LoadDefaultConfig(ctx, config.WithSharedConfigProfile(profile))
 	if err != nil {
-		return nil, fmt.Errorf("failed to load AWS config: %w", err)
+		return cfg, false, fmt.Errorf("failed to load AWS config: %w", err)
+	}
+	if cfg.Region != "" {
+		return cfg, false, nil
+	}
+
+	for _, src := range cfg.ConfigSources {
+		if shared, ok := src.(config.SharedConfig); ok && shared.SSORegion != "" {
+			cfg.Region = shared.SSORegion
+			return cfg, true, nil
+		}
+	}
+	return cfg, false, nil
+}
+
+func (p *AWSClusterProvider) ListClusters(ctx context.Context, profile string) ([]string, error) {
+	cfg, _, err := loadAWSConfig(ctx, profile)
+	if err != nil {
+		return nil, err
 	}
 
 	eksClient := eks.NewFromConfig(cfg)
@@ -47,9 +68,9 @@ func (p *AWSClusterProvider) ListClusters(ctx context.Context, profile string) (
 }
 
 func (p *AWSClusterProvider) GetClusterInfo(ctx context.Context, profile, clusterName string) (*ClusterInfo, error) {
-	cfg, err := config.LoadDefaultConfig(ctx, config.WithSharedConfigProfile(profile))
+	cfg, _, err := loadAWSConfig(ctx, profile)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load AWS config: %w", err)
+		return nil, err
 	}
 
 	eksClient := eks.NewFromConfig(cfg)
@@ -92,9 +113,9 @@ func (p *AWSClusterProvider) GetClusterInfo(ctx context.Context, profile, cluste
 }
 
 func (p *AWSClusterProvider) GetRegion(ctx context.Context, profile string) (string, error) {
-	cfg, err := config.LoadDefaultConfig(ctx, config.WithSharedConfigProfile(profile))
+	cfg, _, err := loadAWSConfig(ctx, profile)
 	if err != nil {
-		return "", fmt.Errorf("failed to load AWS config: %w", err)
+		return "", err
 	}
 	return cfg.Region, nil
 }
